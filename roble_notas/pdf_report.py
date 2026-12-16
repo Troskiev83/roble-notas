@@ -441,6 +441,103 @@ def _bars_chart_svg(activities: list[Any], house: dict[str, str]) -> str:
     """
 
 
+def _mobile_bars_html(activities: list[Any], house: dict[str, str]) -> str:
+    """Versión nativa HTML/CSS de barras comparativas para pantallas móviles (100% legible sin zoom)."""
+    nums_acts = [a for a in activities if a.grade_num is not None]
+    if not nums_acts:
+        return '<div class="chart-empty">Sin datos numéricos para barras comparativas.</div>'
+
+    nums = [a.grade_num for a in nums_acts]
+    avg_val = sum(nums) / len(nums)
+    best_act = max(nums_acts, key=lambda a: a.grade_num)
+    worst_act = min(nums_acts, key=lambda a: a.grade_num)
+
+    by_subj: dict[str, list[float]] = defaultdict(list)
+    for a in nums_acts:
+        by_subj[a.subject].append(a.grade_num)
+
+    def _bar_item(label: str, val: float, meta: str, color: str) -> str:
+        pct = int(round(min(10.0, max(0.0, val)) * 10))
+        return f"""
+        <div class="mbar-item">
+          <div class="mbar-top">
+            <span class="mbar-lbl">{_esc(label)}</span>
+            <span class="mbar-val">{_fmt_num(val)}</span>
+          </div>
+          <div class="mbar-track"><div class="mbar-fill" style="width:{pct}%; background:{color};"></div></div>
+          <div class="mbar-meta">{_esc(meta)}</div>
+        </div>
+        """
+
+    top_items = [
+        _bar_item("★ Nota más alta", best_act.grade_num, f"{_short_subject(best_act.subject)} · {best_act.title}", "#1f6b47"),
+        _bar_item("◆ Nota media", avg_val, f"{len(nums_acts)} pruebas evaluadas", house["primary"]),
+        _bar_item("▼ Nota más baja", worst_act.grade_num, f"{_short_subject(worst_act.subject)} · {worst_act.title}", "#a67119"),
+    ]
+
+    subj_items = []
+    for subj, vals in sorted(by_subj.items(), key=lambda kv: -(sum(kv[1]) / len(kv[1]))):
+        s_avg = sum(vals) / len(vals)
+        lo, hi = min(vals), max(vals)
+        meta = f"{len(vals)} pruebas · rango {_fmt_num(lo)}–{_fmt_num(hi)}" if len(vals) > 1 else "1 prueba"
+        subj_items.append(_bar_item(_short_subject(subj), s_avg, meta, _bar_color(s_avg, house)))
+
+    return f"""
+    <div class="mobile-bars">
+      <div class="mbar-sec-title" style="color:{house['primary']};">Extremos y media global</div>
+      {"".join(top_items)}
+      <div class="mbar-sec-title" style="color:{house['primary']}; margin-top: 10px;">Media por asignatura</div>
+      {"".join(subj_items)}
+    </div>
+    """
+
+
+def _mobile_activities_html(activities: list[Any], house: dict[str, str]) -> str:
+    """Tarjetas limpias por asignatura para ver todas las pruebas en móvil sin recortes ni scroll horizontal."""
+    if not activities:
+        return '<div class="pending-note">Sin pruebas evaluables registradas todavía en este trimestre.</div>'
+
+    groups: list[tuple[str, str, list[Any]]] = []
+    idx_map: dict[str, int] = {}
+    for a in activities:
+        key = f"{a.subject}||{a.teacher}"
+        if key not in idx_map:
+            idx_map[key] = len(groups)
+            groups.append((a.subject, a.teacher, []))
+        groups[idx_map[key]][2].append(a)
+
+    group_blocks = []
+    for subj, teacher, items in groups:
+        rows = []
+        for a in items:
+            fecha = a.start_date or a.created_date or "—"
+            r_sig, _, r_cls = _hogwarts_rank(a.grade_num)
+            new_tag = ' <span class="tag-new">NUEVA</span>' if a.is_new else ""
+            upd = f' <span class="prev-grade">(antes {_esc(a.previous_grade)})</span>' if a.previous_grade else ""
+            rows.append(f"""
+            <div class="mact-row {'row-new' if a.is_new else ''}">
+              <div class="mact-info">
+                <div class="mact-title">{_esc(a.title)}{new_tag}</div>
+                <div class="mact-meta">{_esc(a.category)} · {_esc(fecha)}{upd}</div>
+              </div>
+              <div class="mact-score">
+                <span class="grade-badge {r_cls}">{_esc(a.grade_raw)}</span>
+                <span class="timo-chip {r_cls}">{r_sig}</span>
+              </div>
+            </div>
+            """)
+        group_blocks.append(f"""
+        <div class="mact-group" style="border-left-color: {house['primary']};">
+          <div class="mact-group-head" style="background: {house['table_head']}; color: {house['primary_dark']};">
+            <strong>{_esc(subj)}</strong>
+            {f'<span class="mact-teacher">Prof. {_esc(teacher)}</span>' if teacher else ''}
+          </div>
+          {"".join(rows)}
+        </div>
+        """)
+    return f'<div class="mobile-act-list">{"".join(group_blocks)}</div>'
+
+
 def render_html(
     reports: list[Any],
     changes: list[dict[str, Any]],
@@ -652,6 +749,9 @@ def render_html(
 
         evo_svg, avg_str = _evolution_chart_svg(rep.activities, f"st{idx}", house)
         bars_svg = _bars_chart_svg(rep.activities, house)
+        mobile_bars_html = _mobile_bars_html(rep.activities, house)
+        mobile_acts_html = _mobile_activities_html(rep.activities, house)
+        evo_needs_scroll = len([a for a in rep.activities if a.grade_num is not None]) >= 6
 
         if rep.activities:
             rows_html = []
@@ -789,19 +889,24 @@ def render_html(
               <div class="chart-title" style="color: {house['primary']};">✦ Evolución Cronológica de Calificaciones</div>
               <div class="chart-legend"><span class="dash-sample" style="border-top-color:{house['accent']};"></span> Media: <strong>{avg_str}</strong> &nbsp;·&nbsp; ★ Nota más alta</div>
             </div>
-            {evo_svg}
+            <div class="chart-scroll {'needs-scroll' if evo_needs_scroll else ''}">
+              <div class="chart-scroll-inner">{evo_svg}</div>
+            </div>
+            {('<div class="scroll-hint mobile-only">⇄ Desliza el gráfico para ver todas las fechas</div>' if evo_needs_scroll else '')}
           </div>
 
           <div class="chart-panel" style="border-color: {house['accent']};">
             <div class="chart-head">
               <div class="chart-title" style="color: {house['primary']};">✦ Comparativa de Barras: Nota Máxima, Media, Mínima y Materias</div>
-              <div class="chart-legend">Escala 0–10 · ● mín. / ○ máx.</div>
+              <div class="chart-legend desktop-only">Escala 0–10 · ● mín. / ○ máx.</div>
             </div>
-            {bars_svg}
+            <div class="desktop-only">{bars_svg}</div>
+            <div class="mobile-only">{mobile_bars_html}</div>
           </div>
 
           <h3 style="color: {house['primary']};">✦ Registro de Pruebas Evaluables ({len(rep.activities)})</h3>
-          {activities_block}
+          <div class="desktop-only">{activities_block}</div>
+          <div class="mobile-only">{mobile_acts_html}</div>
           {official_block}
           {obs_block}
           {hist_block}
@@ -809,7 +914,12 @@ def render_html(
         """)
 
     download_btn = (
-        f'<a class="pdf-download-btn" href="{_esc(pdf_download_href)}" download>⬇ Descargar PDF A4</a>'
+        f'<a class="pdf-download-btn" href="{_esc(pdf_download_href)}" download>⬇ PDF A4</a>'
+        if pdf_download_href
+        else ""
+    )
+    download_bar_mobile = (
+        f'<a class="pdf-download-bar mobile-only" href="{_esc(pdf_download_href)}" download>📜 Ver o Descargar Pergamino PDF A4 para imprimir</a>'
         if pdf_download_href
         else ""
     )
@@ -1149,7 +1259,14 @@ def render_html(
   .hist-course {{ flex: 1 1 46%; border: 1px solid #d5bc8a; border-radius: 5px; padding: 5px 7px; background: #fdf9ef; page-break-inside: avoid; }}
   .hist-course-title {{ font-weight: 700; font-size: 7.6pt; margin-bottom: 3px; }}
 
+  /* Visibilidad responsive (en PDF/impresión y escritorio siempre domina desktop-only) */
+  .mobile-only {{ display: none; }}
+  .desktop-only {{ display: block; }}
+  .chart-scroll {{ width: 100%; }}
+  .chart-scroll-inner {{ width: 100%; }}
+
   @media screen {{
+    html, body {{ overflow-x: hidden; }}
     body {{
       background-color: #0b1021;
       background-image:
@@ -1171,6 +1288,8 @@ def render_html(
     .hero-castle {{ height: 265px; }}
     .hero-bottom h1 {{ font-size: 26px; }}
     .hero-sub {{ font-size: 13px; }}
+    .owl-badge {{ font-size: 11px; white-space: nowrap; }}
+    .pdf-download-btn {{ font-size: 12px; padding: 6px 13px; white-space: nowrap; }}
     .crest-medallion {{ width: 122px; height: 122px; }}
     .crest-img {{ width: 104px; height: 104px; }}
     .wax-seal {{ right: 26px; width: 54px; height: 54px; }}
@@ -1181,22 +1300,126 @@ def render_html(
     .data-table {{ font-size: 12.5px; }}
     .data-table td {{ padding: 6px 8px; }}
     .data-table th {{ padding: 7px 8px; font-size: 11px; }}
+    .chart-title {{ font-size: 13.5px; }}
+    .chart-legend {{ font-size: 11.5px; }}
+    h3 {{ font-size: 14px; margin: 12px 0 8px 0; }}
   }}
 
   @media screen and (max-width: 720px) {{
-    body {{ padding: 10px 8px 28px 8px; }}
-    .parchment-page {{ padding: 12px 11px; margin-bottom: 16px; }}
-    .hero-castle {{ height: 220px; }}
-    .hero-bottom h1 {{ font-size: 20px; }}
-    .houses-grid {{ flex-direction: column; }}
+    .desktop-only {{ display: none !important; }}
+    .mobile-only {{ display: block !important; }}
+
+    body {{ padding: 8px 6px 26px 6px; font-size: 14px; }}
+    .parchment-page {{ padding: 11px 10px; margin-bottom: 14px; outline-offset: -3px; }}
+    .hero-castle {{ height: 225px; padding: 9px 10px 10px 10px; }}
+    .hero-top-row {{ gap: 6px; }}
+    .owl-badge {{ font-size: 9.5px; padding: 3px 8px; letter-spacing: 0.04em; }}
+    .pdf-download-btn {{ font-size: 10.5px; padding: 4px 10px; }}
+    .hero-kicker {{ font-size: 9.5px; letter-spacing: 0.08em; }}
+    .hero-bottom h1 {{ font-size: 21px; line-height: 1.15; }}
+    .hero-sub {{ font-size: 11.5px; }}
+
+    .pdf-download-bar {{
+      display: block;
+      text-align: center;
+      margin: 10px 0 2px 0;
+      padding: 10px 12px;
+      background: linear-gradient(135deg, #8b1218, #570a0e);
+      color: #fdf6e3 !important;
+      text-decoration: none;
+      border: 1.5px solid #d4a62a;
+      border-radius: 7px;
+      font-family: Helvetica, Arial, sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 3px 10px rgba(43, 25, 18, 0.25);
+    }}
+
+    .houses-grid {{ flex-direction: column; gap: 12px; }}
     .houses-grid.single-box {{ max-width: 100%; }}
-    .family-cup {{ flex-direction: column; align-items: flex-start; }}
-    .cup-stats {{ width: 100%; justify-content: space-between; }}
-    .dossier-banner {{ flex-direction: column; align-items: flex-start; }}
-    .banner-rank {{ text-align: left; }}
-    .chart-head {{ flex-direction: column; align-items: flex-start; gap: 2px; }}
-    .legend-strip {{ flex-wrap: wrap; gap: 6px; }}
-    .wax-seal {{ right: 18%; }}
+    .house-ribbon-name {{ font-size: 14px; }}
+    .house-ribbon-traits {{ font-size: 11px; }}
+    .wax-seal {{ right: 16%; width: 52px; height: 52px; }}
+    .wax-letter {{ font-size: 16px; }}
+    .wax-num {{ font-size: 10.5px; }}
+    .wizard-name {{ font-size: 18px; }}
+    .wizard-course {{ font-size: 12px; }}
+    .wizard-rank-pill {{ font-size: 12px; padding: 3px 11px; }}
+    .house-progress-head {{ font-size: 11.5px; }}
+    .hkpi-lbl {{ font-size: 9px; }}
+    .hkpi-val {{ font-size: 13px; }}
+    .praise-scroll {{ font-size: 13px; padding: 8px 10px; }}
+    .mbox-bars-title {{ font-size: 11px; }}
+    .mbox-bar-row {{ font-size: 12px; margin-bottom: 5px; }}
+    .mbox-bar-lbl {{ width: 92px; }}
+    .mbox-bar-num {{ width: 34px; }}
+    .house-box-foot {{ font-size: 11.5px; padding: 7px 8px; }}
+
+    .family-cup {{ flex-direction: column; align-items: stretch; padding: 11px 12px; }}
+    .cup-title {{ font-size: 14px; }}
+    .cup-desc {{ font-size: 12.5px; }}
+    .cup-stats {{ width: 100%; justify-content: space-between; gap: 6px; }}
+    .cup-stat {{ flex: 1; padding: 6px 4px; min-width: 0; }}
+    .cup-big {{ font-size: 16px; }}
+    .cup-lbl {{ font-size: 9px; }}
+    .legend-strip {{ flex-wrap: wrap; gap: 5px 10px; font-size: 11px; padding: 7px 9px; }}
+
+    .dossier-banner {{ flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }}
+    .dossier-banner-left {{ gap: 10px; }}
+    .dossier-banner h2 {{ font-size: 18px; }}
+    .banner-kicker {{ font-size: 10px; }}
+    .banner-sub {{ font-size: 11.5px; }}
+    .banner-rank {{ text-align: center; padding: 6px 10px; }}
+    .banner-rank-title {{ font-size: 9.5px; }}
+    .banner-rank-val {{ font-size: 13.5px; }}
+
+    .chart-panel {{ padding: 9px 9px 8px 9px; }}
+    .chart-head {{ flex-direction: column; align-items: flex-start; gap: 3px; margin-bottom: 6px; }}
+    .chart-title {{ font-size: 13.5px; }}
+    .chart-legend {{ font-size: 11.5px; }}
+
+    .chart-scroll.needs-scroll {{
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 4px;
+    }}
+    .chart-scroll.needs-scroll .chart-scroll-inner {{
+      min-width: 560px;
+    }}
+    .scroll-hint {{
+      text-align: center;
+      font-family: Helvetica, Arial, sans-serif;
+      font-size: 11px;
+      color: #7a6244;
+      margin-top: 4px;
+    }}
+
+    /* Barras móviles nativas */
+    .mobile-bars {{ font-family: Helvetica, Arial, sans-serif; }}
+    .mbar-sec-title {{ font-family: Georgia, serif; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; }}
+    .mbar-item {{ margin-bottom: 8px; }}
+    .mbar-item:last-child {{ margin-bottom: 0; }}
+    .mbar-top {{ display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; }}
+    .mbar-lbl {{ font-family: Georgia, serif; font-size: 13px; font-weight: 700; color: #2b1912; }}
+    .mbar-val {{ font-size: 14px; font-weight: 800; color: #2b1912; }}
+    .mbar-track {{ width: 100%; height: 10px; background: #efe4ca; border: 1px solid #d8c39b; border-radius: 99px; overflow: hidden; }}
+    .mbar-fill {{ height: 100%; border-radius: 99px; }}
+    .mbar-meta {{ font-size: 11px; color: #6b5335; margin-top: 2px; }}
+
+    /* Tarjetas móviles de actividades evaluables */
+    .mobile-act-list {{ display: flex; flex-direction: column; gap: 9px; margin-bottom: 10px; font-family: Helvetica, Arial, sans-serif; }}
+    .mact-group {{ background: #fffdf6; border: 1px solid #dfcca5; border-left: 4px solid #740001; border-radius: 7px; overflow: hidden; }}
+    .mact-group-head {{ padding: 7px 10px; font-size: 13px; display: flex; flex-direction: column; gap: 1px; border-bottom: 1px solid #e4d3ae; }}
+    .mact-teacher {{ font-family: Georgia, serif; font-style: italic; font-size: 11px; opacity: 0.85; }}
+    .mact-row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #efe3c8; }}
+    .mact-row:last-child {{ border-bottom: none; }}
+    .mact-info {{ min-width: 0; flex: 1; }}
+    .mact-title {{ font-size: 13.5px; font-weight: 600; color: #2b1912; }}
+    .mact-meta {{ font-size: 11.5px; color: #6b5335; margin-top: 2px; }}
+    .mact-score {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; }}
+    .grade-badge {{ font-size: 13px; padding: 3px 8px; min-width: 46px; }}
+    .timo-chip {{ font-size: 12px; padding: 2px 7px; }}
+    .wax-banner, .pending-note {{ font-size: 12px; padding: 8px 10px; }}
   }}
 </style>
 </head>
@@ -1204,7 +1427,7 @@ def render_html(
   <div class="parchment-page cover-page">
     <div class="hero-castle">
       <div class="hero-top-row">
-        <span class="owl-badge">✦ Correo de Lechuza · {now_str}</span>
+        <span class="owl-badge">✦ Correo de Lechuza · {now_str[:10]}</span>
         {download_btn}
       </div>
       <div class="hero-bottom">
@@ -1227,6 +1450,7 @@ def render_html(
     </div>
 
     {changes_html}
+    {download_bar_mobile}
   </div>
 
   {"".join(dossier_pages_html)}
