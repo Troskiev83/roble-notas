@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Secretos, certificados y datos personales (NUNCA subir a Git)
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+.env
+.env.*
+config.json
+last_snapshot.json
+
+# Informes generados
+*.pdf
+output/
+dist_web/
+.DS_Store

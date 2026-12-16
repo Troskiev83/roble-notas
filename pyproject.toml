@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "roble-notas"
+version = "1.0.0"
+description = "Consulta rápida de actividades evaluables y notas en Roble / Raíces (Comunidad de Madrid) con boletín PDF A4 y web estilo Hogwarts."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+  "httpx>=0.27.0",
+  "lxml>=5.0.0",
+  "cryptography>=42.0.0",
+  "weasyprint>=60.0",
+]
+
+[project.scripts]
+roble-notas = "roble_notas.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["roble_notas*"]
+
+[tool.setuptools.package-data]
+roble_notas = ["assets/*.jpg", "assets/*.png"]
